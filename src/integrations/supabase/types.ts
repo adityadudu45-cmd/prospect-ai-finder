@@ -14,7 +14,145 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      campaigns: {
+        Row: {
+          context: string | null
+          created_at: string | null
+          goal: string
+          id: string
+          name: string
+          tone: string | null
+          user_id: string
+        }
+        Insert: {
+          context?: string | null
+          created_at?: string | null
+          goal: string
+          id?: string
+          name: string
+          tone?: string | null
+          user_id: string
+        }
+        Update: {
+          context?: string | null
+          created_at?: string | null
+          goal?: string
+          id?: string
+          name?: string
+          tone?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
+      profiles: {
+        Row: {
+          avatar_url: string | null
+          created_at: string | null
+          full_name: string | null
+          id: string
+        }
+        Insert: {
+          avatar_url?: string | null
+          created_at?: string | null
+          full_name?: string | null
+          id: string
+        }
+        Update: {
+          avatar_url?: string | null
+          created_at?: string | null
+          full_name?: string | null
+          id?: string
+        }
+        Relationships: []
+      }
+      search_results: {
+        Row: {
+          created_at: string | null
+          enrichment_data: Json | null
+          id: string
+          item_id: string
+          name: string | null
+          search_id: string
+          url: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          enrichment_data?: Json | null
+          id?: string
+          item_id: string
+          name?: string | null
+          search_id: string
+          url?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          enrichment_data?: Json | null
+          id?: string
+          item_id?: string
+          name?: string | null
+          search_id?: string
+          url?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "search_results_search_id_fkey"
+            columns: ["search_id"]
+            isOneToOne: false
+            referencedRelation: "searches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      searches: {
+        Row: {
+          campaign_id: string | null
+          created_at: string | null
+          criteria: Json | null
+          enrichments: Json | null
+          entity_type: string | null
+          id: string
+          query: string
+          result_count: number | null
+          status: string | null
+          user_id: string
+          webset_id: string | null
+        }
+        Insert: {
+          campaign_id?: string | null
+          created_at?: string | null
+          criteria?: Json | null
+          enrichments?: Json | null
+          entity_type?: string | null
+          id?: string
+          query: string
+          result_count?: number | null
+          status?: string | null
+          user_id: string
+          webset_id?: string | null
+        }
+        Update: {
+          campaign_id?: string | null
+          created_at?: string | null
+          criteria?: Json | null
+          enrichments?: Json | null
+          entity_type?: string | null
+          id?: string
+          query?: string
+          result_count?: number | null
+          status?: string | null
+          user_id?: string
+          webset_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "searches_campaign_id_fkey"
+            columns: ["campaign_id"]
+            isOneToOne: false
+            referencedRelation: "campaigns"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
