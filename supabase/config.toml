@@ -1,0 +1,13 @@
+project_id = "ubcaeinrvtufbcjwrwth"
+
+[functions.create-search]
+verify_jwt = false
+
+[functions.get-search-results]
+verify_jwt = false
+
+[functions.exa-webhook]
+verify_jwt = false
+
+[functions.generate-outreach]
+verify_jwt = false
