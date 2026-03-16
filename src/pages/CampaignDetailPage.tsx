@@ -41,13 +41,7 @@ interface SearchResult {
   created_at: string;
 }
 
-const itemVariants = {
-  hidden: { opacity: 0, y: 10, filter: "blur(4px)" },
-  visible: {
-    opacity: 1, y: 0, filter: "blur(0px)",
-    transition: { type: "spring", damping: 20, stiffness: 100 },
-  },
-};
+import { itemVariants, containerVariants } from "@/lib/animations";
 
 export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();

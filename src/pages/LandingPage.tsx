@@ -21,18 +21,7 @@ const features = [
   },
 ];
 
-const containerVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.1 } },
-};
-
-const itemVariants = {
-  hidden: { opacity: 0, y: 20, filter: "blur(4px)" },
-  visible: {
-    opacity: 1, y: 0, filter: "blur(0px)",
-    transition: { type: "spring", damping: 20, stiffness: 100 },
-  },
-};
+import { itemVariants, staggerContainer } from "@/lib/animations";
 
 export default function LandingPage() {
   return (
