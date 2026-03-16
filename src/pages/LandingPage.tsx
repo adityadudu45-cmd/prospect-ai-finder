@@ -21,7 +21,7 @@ const features = [
   },
 ];
 
-import { itemVariants, staggerContainer } from "@/lib/animations";
+import { itemVariants, staggerContainer as containerVariants } from "@/lib/animations";
 
 export default function LandingPage() {
   return (
