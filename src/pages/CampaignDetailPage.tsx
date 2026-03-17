@@ -131,8 +131,11 @@ export default function CampaignDetailPage() {
         },
       });
       if (error) throw error;
-      toast.success("Search started!", { description: "Results will appear in 30-60 seconds." });
+      if (data?.error) throw new Error(data.error);
+      toast.success("Search complete!", { description: `Found ${data?.resultCount || 0} results.` });
       setQuery(""); setCriteria([]);
+      // Reload data to show new results
+      await loadData();
     } catch (error: any) {
       toast.error(error.message || "Failed to create search");
     } finally {
