@@ -1,13 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-declare const EdgeRuntime: {
-  waitUntil(promise: Promise<unknown>): void;
-};
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version',
 };
 
 serve(async (req) => {
@@ -33,109 +29,152 @@ serve(async (req) => {
     const exaApiKey = Deno.env.get('EXA_API_KEY');
     if (!exaApiKey) throw new Error('EXA_API_KEY not configured');
 
-    const searchCriteria = criteria && criteria.length > 0
-      ? criteria.map((c: any) => ({ description: c.description || c }))
-      : [{ description: `Matches the search query: ${query}` }];
+    // Build a refined search query using criteria
+    let searchQuery = query;
+    if (criteria && criteria.length > 0) {
+      const criteriaText = criteria.map((c: any) => c.description || c).join('. ');
+      searchQuery = `${query}. ${criteriaText}`;
+    }
 
-    const enrichmentConfigs = enrichments && enrichments.length > 0
-      ? enrichments.map((e: any) => ({ description: e.description, format: e.format || 'text' }))
-      : [];
-
-    const requestBody: any = {
-      search: {
-        query,
-        entity: { type: entityType || 'company' },
-        count: count || 10,
-        criteria: searchCriteria,
+    // Use Exa standard Search API (works on all plans)
+    const searchBody: any = {
+      query: searchQuery,
+      type: 'auto',
+      numResults: Math.min(count || 10, 30),
+      contents: {
+        text: { maxCharacters: 500 },
+        highlights: { numSentences: 2 },
       },
     };
 
-    if (enrichmentConfigs.length > 0) {
-      requestBody.enrichments = enrichmentConfigs;
-    }
+    console.log('Exa search request:', JSON.stringify(searchBody, null, 2));
 
-    console.log('API request body:', JSON.stringify(requestBody, null, 2));
-
-    const websetResponse = await fetch('https://api.exa.ai/websets/v0/websets', {
+    const exaResponse = await fetch('https://api.exa.ai/search', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': exaApiKey },
-      body: JSON.stringify(requestBody),
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': exaApiKey,
+      },
+      body: JSON.stringify(searchBody),
     });
 
-    if (!websetResponse.ok) {
-      const error = await websetResponse.text();
-      console.error('Webset creation failed:', error);
-      throw new Error(`Failed to create webset: ${error}`);
+    if (!exaResponse.ok) {
+      const errorText = await exaResponse.text();
+      console.error('Exa search failed:', exaResponse.status, errorText);
+      throw new Error(`Exa search failed (${exaResponse.status}): ${errorText}`);
     }
 
-    const websetData = await websetResponse.json();
-    const websetId = websetData.id;
-    console.log('Webset created:', websetId);
+    const exaData = await exaResponse.json();
+    console.log('Exa search returned', exaData.results?.length || 0, 'results');
 
+    // Insert the search record
     const { data: searchRecord, error: dbError } = await supabaseClient
       .from('searches')
       .insert({
-        user_id: user.id, query, entity_type: entityType,
-        criteria: JSON.stringify(criteria), enrichments: JSON.stringify(enrichments),
-        webset_id: websetId, status: 'processing', campaign_id: campaignId || null,
+        user_id: user.id,
+        query,
+        entity_type: entityType || 'person',
+        criteria: criteria ? JSON.stringify(criteria) : null,
+        enrichments: enrichments ? JSON.stringify(enrichments) : null,
+        webset_id: null,
+        status: 'completed',
+        campaign_id: campaignId || null,
+        result_count: exaData.results?.length || 0,
       })
-      .select().single();
+      .select()
+      .single();
 
-    if (dbError) throw dbError;
+    if (dbError) {
+      console.error('DB insert error:', dbError);
+      throw dbError;
+    }
 
-    const serviceClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    );
+    // Insert results using service role client (bypasses RLS on search_results)
+    if (exaData.results && exaData.results.length > 0) {
+      const serviceClient = createClient(
+        Deno.env.get('SUPABASE_URL') ?? '',
+        Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      );
 
-    const pollForResults = async () => {
-      const maxAttempts = 30;
-      let attempts = 0;
-      while (attempts < maxAttempts) {
-        attempts++;
-        await new Promise(resolve => setTimeout(resolve, 10000));
-        try {
-          const statusResponse = await fetch(`https://api.exa.ai/websets/v0/websets/${websetId}`, {
-            headers: { 'x-api-key': exaApiKey },
-          });
-          if (!statusResponse.ok) continue;
-          const websetStatus = await statusResponse.json();
-          if (websetStatus.status === 'idle') {
-            const itemsResponse = await fetch(`https://api.exa.ai/websets/v0/websets/${websetId}/items`, {
-              headers: { 'x-api-key': exaApiKey },
-            });
-            if (!itemsResponse.ok) break;
-            const itemsData = await itemsResponse.json();
-            if (itemsData.data && itemsData.data.length > 0) {
-              const results = itemsData.data.map((item: any) => ({
-                search_id: searchRecord.id, item_id: item.id,
-                name: item.properties?.person?.name || item.properties?.company?.name || 'Unknown',
-                url: item.properties?.url || '',
-                enrichment_data: item.properties || {},
-              }));
-              await serviceClient.from('search_results').upsert(results, { onConflict: 'item_id' });
-              await serviceClient.from('searches').update({ status: 'completed', result_count: results.length }).eq('id', searchRecord.id);
-            } else {
-              await serviceClient.from('searches').update({ status: 'completed', result_count: 0 }).eq('id', searchRecord.id);
-            }
-            break;
+      const results = exaData.results.map((item: any) => {
+        // Try to extract person/company info from the result
+        const title = item.title || '';
+        const url = item.url || '';
+        const text = item.text || '';
+        const highlights = item.highlights || [];
+
+        // Extract name from title - often "Name - Title at Company" or "Name | LinkedIn"
+        let name = title.split(' - ')[0]?.split(' | ')[0]?.trim() || title;
+        // Clean up common suffixes
+        name = name.replace(/\s*\|.*$/, '').replace(/\s*-\s*LinkedIn.*$/i, '').trim();
+        if (!name || name.length > 100) name = title.slice(0, 100);
+
+        // Try to extract position and company from title
+        const titleParts = title.split(' - ');
+        let position = '';
+        let company = '';
+        if (titleParts.length >= 3) {
+          position = titleParts[1]?.trim() || '';
+          company = titleParts[2]?.trim() || '';
+        } else if (titleParts.length === 2) {
+          // Could be "Name - Company" or "Name - Position at Company"
+          const secondPart = titleParts[1]?.trim() || '';
+          if (secondPart.toLowerCase().includes(' at ')) {
+            const atParts = secondPart.split(/\s+at\s+/i);
+            position = atParts[0]?.trim() || '';
+            company = atParts[1]?.trim() || '';
+          } else {
+            company = secondPart;
           }
-        } catch (pollError) { console.error('Polling error:', pollError); }
-      }
-      if (attempts >= maxAttempts) {
-        await serviceClient.from('searches').update({ status: 'timeout' }).eq('id', searchRecord.id);
-      }
-    };
+        }
 
-    EdgeRuntime.waitUntil(pollForResults());
+        return {
+          search_id: searchRecord.id,
+          item_id: item.id || `exa-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          name: name || 'Unknown',
+          url,
+          enrichment_data: {
+            person: {
+              name,
+              position: position || undefined,
+              company: company ? { name: company } : undefined,
+              description: text?.slice(0, 500) || highlights?.join(' ') || '',
+            },
+            url,
+            title,
+            text: text?.slice(0, 1000),
+            highlights,
+            publishedDate: item.publishedDate,
+            author: item.author,
+            score: item.score,
+          },
+        };
+      });
 
-    return new Response(JSON.stringify({ success: true, search: searchRecord, websetId }), {
+      const { error: resultsError } = await serviceClient
+        .from('search_results')
+        .insert(results);
+
+      if (resultsError) {
+        console.error('Results insert error:', resultsError);
+        // Don't throw - the search was successful, just results storage failed
+      }
+    }
+
+    return new Response(JSON.stringify({
+      success: true,
+      search: searchRecord,
+      resultCount: exaData.results?.length || 0,
+    }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (error) {
     console.error('Error in create-search:', error);
-    return new Response(JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }), {
-      status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    return new Response(JSON.stringify({
+      error: error instanceof Error ? error.message : 'Unknown error',
+    }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 });
